@@ -1,0 +1,176 @@
+blueprint:
+  name: NIBE defrost boost (exhaust air)
+  description: >
+    Raises the exhaust air fan speed before the heat pump defrosts, so that air from inside the house melts the
+    ice on the evaporator.
+
+    Starts when the evaporator temperature (BT16) has been below T1 for A minutes, or immediately when it drops
+    below T2. Switches the fan to the chosen boost speed, runs extra actions B, then waits C minutes or until extra
+    condition D is true. Afterwards it restores the original fan speed (only if nothing else changed the speed in
+    between), runs extra actions E and finally pauses for F minutes. Mode single: new triggers are ignored while a
+    run (including the F pause) is in progress.
+
+    Recommended fallback: set the heat pump's own fan return time for the chosen boost speed to 1 hour (see the
+    heat pump manual for the fan speed settings). If Home Assistant restarts or the automation is interrupted
+    during a boost, the heat pump then returns the fan to normal speed by itself.
+
+    The extra actions can be used for example to send notifications while testing, so you can see when a boost
+    starts and ends.
+
+    For reference, firmware 9721 R3 starts a defrost when BT16 has been below -1.0 °C for about 120 min or below
+    -8.0 °C for about 30 s.
+
+    Disclaimer: this blueprint is based on reverse-engineering the heat pump firmware and has not been verified by
+    the manufacturer. Test it carefully and monitor your heat pump after taking it into use. You use it at your own
+    risk.
+  domain: automation
+  input:
+    bt16_sensor:
+      name: Evaporator temperature (BT16)
+      selector:
+        entity:
+          domain: sensor
+    fan_select:
+      name: Fan mode select
+      description: For example select.fan_mode_47260
+      selector:
+        entity:
+          domain: select
+    slow_trigger_temp:
+      name: T1 – slow trigger temperature
+      default: -1.0
+      selector:
+        number:
+          min: -20
+          max: 5
+          step: 0.1
+          unit_of_measurement: "°C"
+    slow_trigger_minutes:
+      name: A – time below T1
+      default: 96
+      selector:
+        number:
+          min: 1
+          max: 600
+          unit_of_measurement: min
+    fast_trigger_temp:
+      name: T2 – immediate trigger temperature
+      default: -4.0
+      selector:
+        number:
+          min: -30
+          max: 5
+          step: 0.1
+          unit_of_measurement: "°C"
+    boost_option:
+      name: Boost fan speed
+      default: SPEED 4
+      selector:
+        select:
+          options:
+            - NORMAL
+            - SPEED 1
+            - SPEED 2
+            - SPEED 3
+            - SPEED 4
+    boost_start_actions:
+      name: B – Extra actions (after switching to the boost speed)
+      default: []
+      selector:
+        action: {}
+    max_boost_minutes:
+      name: C – maximum boost duration
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: min
+    boost_end_condition:
+      name: D – Extra condition (ends the boost early, optional)
+      description: The boost ends early when these conditions are all true. Leave empty to always wait C minutes.
+      default: []
+      selector:
+        condition: {}
+    boost_end_actions:
+      name: E – Extra actions (after restoring the speed)
+      default: []
+      selector:
+        action: {}
+    pause_minutes:
+      name: F – pause after a boost
+      default: 120
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input bt16_sensor
+    below: !input slow_trigger_temp
+    for:
+      minutes: !input slow_trigger_minutes
+  - trigger: numeric_state
+    entity_id: !input bt16_sensor
+    below: !input fast_trigger_temp
+
+actions:
+  - variables:
+      fan: !input fan_select
+      boost: !input boost_option
+      max_minutes: !input max_boost_minutes
+      pause: !input pause_minutes
+      end_condition: !input boost_end_condition
+      original: "{{ states(fan) }}"
+      deadline: "{{ (now() + timedelta(minutes=max_minutes | float)).isoformat() }}"
+
+  - action: select.select_option
+    target:
+      entity_id: "{{ fan }}"
+    data:
+      option: "{{ boost }}"
+
+  - choose:
+      - conditions: "{{ true }}"
+        sequence: !input boost_start_actions
+
+  - if: "{{ end_condition | length > 0 }}"
+    then:
+      - repeat:
+          sequence:
+            - delay:
+                seconds: 30
+          until:
+            - or:
+                - condition: template
+                  value_template: "{{ now() >= as_datetime(deadline) }}"
+                - condition: and
+                  conditions: !input boost_end_condition
+    else:
+      - delay:
+          minutes: "{{ max_minutes }}"
+
+  # Restore only if the speed is still the boost speed (nothing changed it) and the original was a real option.
+  - if:
+      - condition: template
+        value_template: >
+          {{ states(fan) == boost and original != boost
+             and original in state_attr(fan, 'options') }}
+    then:
+      - action: select.select_option
+        target:
+          entity_id: "{{ fan }}"
+        data:
+          option: "{{ original }}"
+
+  - choose:
+      - conditions: "{{ true }}"
+        sequence: !input boost_end_actions
+
+  - delay:
+      minutes: "{{ pause }}"
