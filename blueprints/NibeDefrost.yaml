@@ -1,6 +1,6 @@
 blueprint:
   name: NIBE defrost boost (exhaust air)
-  description: >
+  description: > 
     Raises the exhaust air fan speed before the heat pump defrosts, so that air from inside the house melts the
     ice on the evaporator.
 
@@ -64,15 +64,15 @@ blueprint:
           unit_of_measurement: "°C"
     boost_option:
       name: Boost fan speed
-      default: SPEED 4
+      default: FAN MODE 4
       selector:
         select:
           options:
             - NORMAL
-            - SPEED 1
-            - SPEED 2
-            - SPEED 3
-            - SPEED 4
+            - FAN MODE 1
+            - FAN MODE 2
+            - FAN MODE 3
+            - FAN MODE 4
     boost_start_actions:
       name: B – Extra actions (after switching to the boost speed)
       default: []
