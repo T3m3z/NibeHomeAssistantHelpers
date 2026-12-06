@@ -1,0 +1,43 @@
+template:
+  - sensor:
+      - name: "Nibe Exhaust Air Power"
+        unique_id: nibe_exhaust_air_power
+        unit_of_measurement: "kW"
+        device_class: "power"
+        state_class: "measurement"
+        availability: >
+          {{ has_value('sensor.bt20_exhaust_air_temp_1_40025')
+             and has_value('sensor.bt21_vented_air_temp_1_40026')
+             and has_value('sensor.atc_fcd4_temperature')
+             and has_value('sensor.atc_fcd4_humidity')
+             and has_value('binary_sensor.cpr_status_ep14_43435') }}
+        state: >
+          {% set airflow_m3h = 237.6 %} {# CHANGE ME: Airflow. Use other sensor if you change Fan Modes often. #}
+          {% set t_rh = states('sensor.atc_fcd4_temperature') | float(21) %} {# CHANGE ME: Sensor to get latent heat of condensation #}
+          {% set rh = states('sensor.atc_fcd4_humidity') | float(50) %} {# GHANCE ME: Sensor to get latent heat of condensation #}
+
+          {% set p_atm = 101325 %}
+          {% set t_fan = 0.5 %} {# How much exhaust fan heats air in Celcius#}
+          {% set t_ex = states('sensor.bt20_exhaust_air_temp_1_40025') | float(20) + t_fan %}
+          {% set t_vent = states('sensor.bt21_vented_air_temp_1_40026') | float(6.0) %}
+
+          {% set p_v_rh = 611.21 * (2.7182818 ** ((17.67 * t_rh) / (t_rh + 243.5))) * rh / 100.0 %}
+          {% set p_sat_ex = 611.21 * (2.7182818 ** ((17.67 * t_ex) / (t_ex + 243.5))) %}
+          {% set p_v_ex = [p_v_rh, p_sat_ex] | min %}
+
+          {% set w_ex = 0.62198 * p_v_ex / (p_atm - p_v_ex) %}
+          {% set h_ex = (1.006 * t_ex) + (w_ex * (2501 + 1.86 * t_ex)) %}
+
+          {% set p_sat_vent = 611.21 * (2.7182818 ** ((17.67 * t_vent) / (t_vent + 243.5))) %}
+          {% set p_v_vent = [p_sat_vent, p_v_ex] | min %}
+          {% set w_vent = 0.62198 * p_v_vent / (p_atm - p_v_vent) %}
+          {% set h_vent = (1.006 * t_vent) + (w_vent * (2501 + 1.86 * t_vent)) %}
+
+          {% set rho_dry = (p_atm - p_v_ex) / (287.058 * (t_ex + 273.15)) %}
+          {% set mass_flow_dry = (airflow_m3h / 3600) * rho_dry %}
+
+          {% if is_state('binary_sensor.cpr_status_ep14_43435', 'on') %}
+            {{ (mass_flow_dry * (h_ex - h_vent)) | round(3) }}
+          {% else %}
+            0.0
+          {% endif %}
