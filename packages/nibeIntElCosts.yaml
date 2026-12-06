@@ -1,0 +1,87 @@
+
+# Package: nibeIntElCosts.yaml
+#
+# Tracks the electricity cost of a device with a dynamic (Nord Pool, 15-minute) price.
+# Cost rate [EUR/h] = power [kW] x all-in price [EUR/kWh], integrated over time -> EUR.
+#
+# Setup
+#   1. In configuration.yaml enable packages (once):
+#        homeassistant:
+#          packages: !include_dir_named packages
+#   2. Save this file as <config>/packages/electricity_device_cost.yaml
+#   3. Replace the placeholder entities and prices marked with CHANGE ME.
+#   4. Check configuration and restart Home Assistant.
+#
+# To track more devices, copy the "Device cost rate" template sensor and the
+# "Device cost" integration sensor and give them new names and unique_ids.
+# The all-in price sensor is shared by all devices.
+
+template:
+  - sensor:
+      # ---------------------------------------------------------------
+      # Shared all-in price: spot price + VAT + margin + transfer + tax
+      # ---------------------------------------------------------------
+      - name: "Electricity all-in price"
+        unique_id: electricity_all_in_price
+        unit_of_measurement: "EUR/kWh"
+        state_class: measurement
+        availability: "{{ has_value('sensor.nord_pool_fi_current_price') }}"  # CHANGE ME
+        state: >
+          {% set spot = states('sensor.nord_pool_fi_current_price') | float %}  {# CHANGE ME #}
+          {% set vat = 1.255 %}              {# 25.5 % VAT #}
+          {% set margin = 0.0049 %}           {# EUR/kWh, VAT included #}
+          {% set transfer_and_tax = 0.0284509 + 0.0291788 %}  {# EUR/kWh, VAT included #}
+          {# If your contract does not add VAT to negative spot prices, use
+             (spot * vat if spot > 0 else spot) instead of spot * vat #}
+          {{ (spot * vat + margin + transfer_and_tax) | round(5) }}
+
+      # ---------------------------------------------------------------
+      # Device cost rate [EUR/h]. Updates whenever the power OR the price
+      # changes, so the price step at every quarter hour is captured.
+      # ---------------------------------------------------------------
+      - name: "F470 Int. El. cost rate"
+        unique_id: f470_int_el_cost_rate
+        unit_of_measurement: "EUR/h"
+        state_class: measurement
+        availability: >
+          {# CHANGE ME: sensor.device_power #}
+          {{ has_value('sensor.int_el_add_power_43084')
+             and has_value('sensor.electricity_all_in_price') }} 
+        state: >
+          {# CHANGE ME: sensor.device_power must be in W. If it is in kW, remove "/ 1000". #}
+          {{ (states('sensor.int_el_add_power_43084') | float
+              * states('sensor.electricity_all_in_price') | float) | round(6) }}
+
+sensor:
+  # -----------------------------------------------------------------
+  # Device cost [EUR], cumulative. The "/h" of the source unit cancels
+  # against unit_time: h, so the result is in EUR (state_class: total,
+  # so long-term statistics are kept).
+  #
+  # method: left is required. The cost rate is a step function at price
+  # changes; trapezoidal would smear every step across the previous interval.
+  # max_sub_interval makes the sensor update on a timer when neither the
+  # power nor the price changes. Do not go below 1 minute (database writes).
+  # -----------------------------------------------------------------
+  - platform: integration
+    source: sensor.f470_int_el_cost_rate # CHANGE ME
+    name: "F470 Int. el. cost" # CHANGE ME
+    unique_id: f470_int_el_cost # CHANGE ME
+    unit_time: h
+    method: left
+    round: 6
+    max_sub_interval:
+      minutes: 1
+
+  # Optional: energy from the same power sensor (kWh), so cost and energy
+  # are based on the same samples. Uncomment if wanted.
+  - platform: integration
+    source: sensor.int_el_add_power_43084 # CHANGE ME
+    name: "F470 int. el. energy" # CHANGE ME
+    unique_id: f470_int_el_energy # CHANGE ME
+    unit_prefix: k
+    unit_time: h
+    method: left
+    round: 4
+    max_sub_interval:
+      minutes: 1
