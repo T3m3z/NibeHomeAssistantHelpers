@@ -79,7 +79,6 @@ sensor:
     source: sensor.int_el_add_power_43084 # CHANGE ME
     name: "F470 int. el. energy" # CHANGE ME
     unique_id: f470_int_el_energy # CHANGE ME
-    unit_prefix: k
     unit_time: h
     method: left
     round: 4
